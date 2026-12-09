@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Plattformspasset</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#10182b; color:#f5f7ff; font-family:system-ui,-apple-system,Segoe UI,sans-serif; overflow:hidden; }
+  .wrap { width:min(100vw,1200px); padding:14px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 4px 10px; }
+  h1 { font-size:clamp(18px,3vw,26px); margin:0; letter-spacing:.3px; }
+  .stats { display:flex; gap:14px; font-size:14px; color:#c7d2ef; }
+  .stats b { color:#fff; }
+  .gamebox { position:relative; border:2px solid #344565; border-radius:18px; overflow:hidden; box-shadow:0 18px 60px #0008; background:#182541; }
+  canvas { display:block; width:100%; height:auto; aspect-ratio:16/10; image-rendering:auto; touch-action:none; }
+  .fullscreen-btn { padding:8px 13px; font-size:12px; background:#2b3c5e; color:#fff; border:1px solid #53688f; }
+  .gamebox:fullscreen { display:grid; place-items:center; width:100vw; height:100vh; border:0; border-radius:0; background:#10182b; }
+  .gamebox:fullscreen canvas { width:min(94vw,1500px); max-height:88vh; height:auto; border:2px solid #344565; border-radius:14px; }
+  .gamebox:fullscreen .overlay { background:#0c1424b8; }
+  .overlay { position:absolute; inset:0; display:grid; place-items:center; background:#0c1424b8; text-align:center; padding:24px; }
+  .panel { max-width:440px; padding:26px 30px; border:1px solid #ffffff30; border-radius:20px; background:#172542ed; box-shadow:0 12px 40px #0008; }
+  .panel h2 { margin:0 0 8px; font-size:clamp(25px,5vw,38px); }
+  .panel p { color:#d0daf2; line-height:1.5; margin:8px 0 18px; }
+  button { border:0; border-radius:999px; padding:12px 22px; background:#ffcf5a; color:#34250a; font-weight:800; font-size:15px; cursor:pointer; }
+  button:active { transform:translateY(1px); }
+  .hint { color:#9eafd0; font-size:12px; text-align:center; margin:9px 0 0; }
+  .touch { display:none; justify-content:space-between; margin-top:10px; user-select:none; }
+  .touch div { display:flex; gap:10px; }
+  .touch button { width:64px; height:54px; padding:0; font-size:22px; background:#2b3c5e; color:white; border:1px solid #53688f; touch-action:none; }
+  @media (pointer:coarse) { .touch { display:flex; } .hint { display:none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>🚀 Plattformspasset</h1><div class="stats"><span>💎 <b id="gems">0</b>/<span id="gemTotal">0</span></span><span>⏱ <b id="time">0.0</b>s</span><button class="fullscreen-btn" id="fullscreen">⛶ Fullskärm</button></div></header>
+  <div class="gamebox">
+    <canvas id="game" width="1920" height="1200" aria-label="Plattformsspel"></canvas>
+    <div class="overlay" id="overlay">
+      <div class="panel"><h2 id="ovTitle">Redo att klättra?</h2><p id="ovText">Hoppa mellan mängder av plattformar och samla alla kristaller. Först då öppnas portalen högst upp!</p><button id="start">Starta spelet</button></div>
+    </div>
+  </div>
+  <div class="touch">
+    <div><button data-key="ArrowLeft">◀</button><button data-key="ArrowRight">▶</button></div>
+    <div><button data-key="Space">⬆</button></div>
+  </div>
+  <p class="hint">Styr med ← → eller A/D. Hoppa med mellanslag eller W. Tryck R för att börja om.</p>
+</div>
+<script>
+(() => {
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+// Render the 640×400 game world at 3× resolution for a much sharper image.
+ctx.scale(3,3);
+const W=640,H=400, overlay=document.getElementById('overlay');
+const keys={}; let running=false, won=false, startAt=0, elapsed=0, collected=0;
+const platforms=[];
+const gems=[];
+
+// A compact, full-screen course: an irregular field of small stepping stones.
+// The route is deliberately varied rather than arranged as a regular staircase.
+const route=[
+ [18,370,78],[112,357,43],[184,340,52],[270,350,38],[342,327,55],
+ [425,337,42],[505,314,54],[574,292,48],
+ [520,277,39],[438,263,55],[350,278,40],[260,250,52],
+ [174,263,42],[78,237,58],[25,215,42],[115,197,47],
+ [215,207,56],[315,183,42],[400,195,53],[500,174,42],
+ [575,151,47],[510,135,53],[415,145,38],[322,120,56],
+ [220,135,42],[125,111,55],[32,93,44],[105,74,45],
+ [205,83,56],[305,59,42],[395,70,53],[490,48,44],
+ [570,28,58]
+];
+route.forEach((v,i)=>platforms.push({x:v[0],y:v[1],w:v[2],h:6,hue:i%3,main:true}));
+
+// Extra platforms create alternate routes, small clusters and tempting detours.
+const extras=[
+ [58,330,34],[225,315,38],[300,300,32],[470,294,34],[560,258,32],
+ [390,238,34],[300,225,32],[145,225,34],[20,180,34],[180,178,34],
+ [275,160,32],[465,155,34],[550,116,34],[355,105,34],[165,92,32],
+ [260,39,34],[445,25,32],[615,72,22],[72,53,28],[535,205,28],
+ [235,285,28],[585,185,28],[28,285,28],[365,365,30],[535,365,28]
+];
+extras.forEach((v,i)=>platforms.push({x:v[0],y:v[1],w:v[2],h:5,hue:(i+1)%3,main:false}));
+
+// Scatter crystals over the route and side paths.
+const gemSpots=[
+ [145,344],[292,337],[370,314],[532,301],[540,265],[460,250],[375,265],
+ [285,237],[195,250],[100,224],[46,202],[145,184],[245,194],[340,170],
+ [430,182],[530,161],[590,138],[480,122],[385,132],[290,107],[190,122],
+ [95,98],[53,79],[225,70],[325,46],[415,57],[510,35],[625,61],
+ [75,318],[240,303],[485,282],[315,213],[565,103],[180,65],[460,13]
+];
+gemSpots.forEach(([x,y])=>gems.push({x,y,r:3.4,got:false}));
+document.getElementById('gemTotal').textContent=gems.length;
+
+const player={x:29,y:345,w:9,h:14,vx:0,vy:0,on:false,face:1,coyote:0,jumpBuffer:0};
+const exit={x:604,y:4,w:25,h:23};
+let jumpWasDown=false;
+
+function reset(){
+ player.x=28;player.y=352;player.vx=player.vy=0;player.on=false;
+ player.coyote=0;player.jumpBuffer=0;jumpWasDown=false;
+ gems.forEach(g=>g.got=false);collected=0;elapsed=0;won=false;
+ startAt=performance.now();document.getElementById('gems').textContent='0';
+}
+function begin(){reset();running=true;overlay.style.display='none';}
+document.getElementById('start').onclick=begin;
+document.getElementById('fullscreen').onclick=()=>{const box=document.querySelector('.gamebox');if(!document.fullscreenElement)box.requestFullscreen?.();else document.exitFullscreen?.();};
+window.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(e.code))e.preventDefault();keys[e.code]=true;if(e.code==='KeyR')begin();});
+window.addEventListener('keyup',e=>keys[e.code]=false);
+document.querySelectorAll('[data-key]').forEach(b=>{
+ const k=b.dataset.key;
+ b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true;b.setPointerCapture(e.pointerId);});
+ ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));
+});
+function drawBackground(){
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#17294a');g.addColorStop(1,'#243b5d');
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ for(let i=0;i<75;i++){let x=(i*137+40)%W,y=(i*71+18)%H;ctx.fillStyle=`rgba(255,255,255,${.18+(i%4)*.08})`;ctx.fillRect(x,y,1.3,1.3);}
+ // subtle distant shapes keep the playfield atmospheric without obscuring platforms
+ ctx.fillStyle='#203657';ctx.beginPath();ctx.moveTo(0,390);
+ for(let x=0;x<=W;x+=80)ctx.lineTo(x,375+Math.sin(x*.018)*12);
+ ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.fill();
+}
+function rounded(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();}
+function draw(){
+ ctx.clearRect(0,0,W,H);drawBackground();
+ // Exit portal stays sealed until every crystal has been collected.
+ const portalOpen=collected===gems.length;
+ const glow=ctx.createRadialGradient(exit.x+12,exit.y+11,2,exit.x+12,exit.y+11,42);
+ glow.addColorStop(0,portalOpen?'#a8fff477':'#ffb45a44');
+ glow.addColorStop(1,portalOpen?'#a8fff400':'#ffb45a00');
+ ctx.fillStyle=glow;ctx.fillRect(exit.x-30,exit.y-30,85,85);
+ ctx.save();ctx.translate(exit.x+12,exit.y+11);
+ ctx.strokeStyle=portalOpen?'#8fffe1':'#ffbd70';ctx.lineWidth=2.5;
+ ctx.shadowColor=portalOpen?'#65ffe0':'#ff9b48';ctx.shadowBlur=portalOpen?12:5;
+ ctx.beginPath();ctx.ellipse(0,0,9,12,0,0,Math.PI*2);ctx.stroke();
+ ctx.fillStyle=portalOpen?'#7fffe044':'#ffbd7022';ctx.beginPath();ctx.ellipse(0,0,5.5,8,0,0,Math.PI*2);ctx.fill();
+ if(!portalOpen){
+   // A small padlock makes it clear that the exit is still sealed.
+   ctx.shadowBlur=0;ctx.strokeStyle='#ffe0b5';ctx.lineWidth=1.5;
+   ctx.beginPath();ctx.arc(0,-1.5,3.2,Math.PI,0);ctx.lineTo(3.2,2);ctx.stroke();
+   rounded(-4,0,8,6,1.5,'#ffe0b5');
+ } else {
+   ctx.shadowColor='#65ffe0';ctx.shadowBlur=8;ctx.fillStyle='#eaffff';
+   ctx.beginPath();ctx.arc(0,0,2,0,Math.PI*2);ctx.fill();
+ }
+ ctx.restore();
+
+ platforms.forEach(p=>{
+   rounded(p.x,p.y+2,p.w,p.h,3,'#111d34');
+   rounded(p.x,p.y,p.w,p.h,3,['#64d6c5','#f5bd58','#9b9af7'][p.hue]);
+   rounded(p.x+3,p.y+1,p.w-6,1.5,1,'#ffffff66');
+ });
+ gems.forEach(g=>{if(g.got)return;ctx.save();ctx.translate(g.x,g.y);ctx.rotate(Math.PI/4);
+   ctx.shadowColor='#6ef7ff';ctx.shadowBlur=7;ctx.fillStyle='#78f4ff';ctx.fillRect(-3,-3,6,6);
+   ctx.fillStyle='#eaffff';ctx.fillRect(-1.5,-2.5,2,2.5);ctx.restore();});
+
+ // Tiny explorer, drawn with the same warm palette as the original.
+ ctx.fillStyle='#0b1425aa';ctx.beginPath();ctx.ellipse(player.x+4.5,player.y+14,5,1.5,0,0,Math.PI*2);ctx.fill();
+ rounded(player.x,player.y+3,player.w,player.h-3,2.5,'#ff765e');
+ rounded(player.x+1,player.y,player.w-2,6,2.5,'#ffd3a0');
+ ctx.fillStyle='#27314b';
+ ctx.fillRect(player.x+(player.face>0?5.5:2),player.y+2.5,1.4,1.6);
+ rounded(player.x+1.3,player.y+9,2.2,4,1,'#fff0d4');
+ rounded(player.x+5.5,player.y+9,2.2,4,1,'#fff0d4');
+}
+function update(dt){
+ if(!running)return;
+ dt=Math.min(dt,2);
+ elapsed=(performance.now()-startAt)/1000;document.getElementById('time').textContent=elapsed.toFixed(1);
+ const left=keys.ArrowLeft||keys.KeyA,right=keys.ArrowRight||keys.KeyD;
+ const jump=keys.Space||keys.ArrowUp||keys.KeyW;
+ const jumpPressed=jump&&!jumpWasDown;jumpWasDown=jump;
+
+ // Scaled-down version of the established movement model.
+ const target=(right?1:0)-(left?1:0);
+ const accel=player.on?0.34:0.21;
+ if(target!==0){player.vx+=target*accel*dt;player.vx=Math.max(-2.45,Math.min(2.45,player.vx));player.face=target;}
+ else{player.vx*=Math.pow(player.on?0.70:0.94,dt);if(Math.abs(player.vx)<0.035)player.vx=0;}
+
+ if(jumpPressed)player.jumpBuffer=8;else player.jumpBuffer=Math.max(0,player.jumpBuffer-dt);
+ if(player.on)player.coyote=7;else player.coyote=Math.max(0,player.coyote-dt);
+ if(player.jumpBuffer>0&&player.coyote>0){player.vy=-5.7;player.on=false;player.coyote=0;player.jumpBuffer=0;}
+
+ const oldY=player.y;
+ player.vy=Math.min(player.vy+0.34*dt,6.8);
+ if(!jump&&player.vy< -1.3)player.vy+=0.28*dt;
+ player.x+=player.vx*dt;player.y+=player.vy*dt;player.on=false;
+ player.x=Math.max(0,Math.min(W-player.w,player.x));
+ for(const p of platforms){
+   if(player.vy>=0&&oldY+player.h<=p.y+1.5&&player.y+player.h>=p.y&&player.x+player.w>p.x&&player.x<p.x+p.w){
+     player.y=p.y-player.h;player.vy=0;player.on=true;player.coyote=7;
+   }
+ }
+ gems.forEach(g=>{if(!g.got&&Math.hypot(player.x+4.5-g.x,player.y+7-g.y)<10){g.got=true;collected++;document.getElementById('gems').textContent=collected;}});
+ // Falling off the bottom returns the player to the starting platform.
+ if(player.y>H+18){player.x=28;player.y=352;player.vx=0;player.vy=0;player.on=false;player.coyote=0;}
+ if(collected===gems.length&&player.x+player.w>exit.x&&player.x<exit.x+exit.w&&player.y+player.h>exit.y&&player.y<exit.y+exit.h){
+   running=false;won=true;document.getElementById('ovTitle').textContent='Du klarade det! 🎉';
+   document.getElementById('ovText').textContent=`Fantastiskt! Du samlade alla ${gems.length} kristaller och öppnade portalen på ${elapsed.toFixed(1)} sekunder. Vill du ta en runda till?`;
+   document.getElementById('start').textContent='Spela igen';overlay.style.display='grid';
+ }
+}
+let last=0;function loop(t){const dt=Math.min((t-last)/16.67,2);last=t;update(dt);draw();requestAnimationFrame(loop);}requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
